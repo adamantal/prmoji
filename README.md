@@ -16,12 +16,14 @@ A tiny web service that adds emoji reactions to Slack messages when the GitHub P
 
 The recommended way to deploy `prmoji` to Kubernetes is via the **Helm chart**.
 
-1) Create a Secret (must contain `SLACK_TOKEN`):
+1) Create a Secret (must contain `SLACK_TOKEN`, `SLACK_SIGNING_SECRET` and `GITHUB_WEBHOOK_SECRET`):
 
 ```bash
 kubectl create namespace prmoji
 kubectl -n prmoji create secret generic prmoji-secrets \
-  --from-literal=SLACK_TOKEN='xoxb-...'
+  --from-literal=SLACK_TOKEN='xoxb-...' \
+  --from-literal=SLACK_SIGNING_SECRET='...' \
+  --from-literal=GITHUB_WEBHOOK_SECRET="$(openssl rand -hex 32)"
 ```
 
 2) Install the chart (OCI on GHCR):
@@ -67,6 +69,7 @@ This only has to be done once per Slack workspace.
     - `message.groups`
 - **Install App** to your workspace
 - Copy the **Bot User OAuth Token** and set it as `SLACK_TOKEN`
+- Under **Basic Information → App Credentials**, copy the **Signing Secret** and set it as `SLACK_SIGNING_SECRET`
 - Invite the bot to any channel where it should listen
 
 ### GitHub
@@ -112,7 +115,7 @@ Additional useful flags:
 - `--include-pattern` / `--exclude-pattern`: Go regexes to include/exclude repositories by name.
 - `--include-forks`: Also manage webhooks for forked repositories.
 - `--include-archived`: Also manage webhooks for archived repositories.
-- `--secret`: Set a webhook secret (handy if you later add signature verification).
+- `--secret`: Set the webhook secret. Use the value of `GITHUB_WEBHOOK_SECRET`: prmoji rejects deliveries without a valid signature.
 
 If you prefer to configure a single repository manually instead, or you only need a one-off setup, follow the steps below.
 
@@ -124,6 +127,7 @@ This has to be done for every repository you want to watch.
 - Click **Add webhook**
 - Set **Payload URL** to `https://YOUR_HOST/event/github`
 - Set **Content type** to `application/json`
+- Set **Secret** to the value of `GITHUB_WEBHOOK_SECRET`
 - Click **Let me select individual events**
 - Select:
   - **Issue comments**
@@ -138,6 +142,8 @@ Environment variables:
 
 - **Required**
   - `SLACK_TOKEN`: Slack bot token used for Slack Web API calls (`reactions.add`, `reactions.remove`)
+  - `SLACK_SIGNING_SECRET`: the Slack app's signing secret; requests to `/event/slack` without a valid `X-Slack-Signature` get `401`
+  - `GITHUB_WEBHOOK_SECRET`: the GitHub webhook secret; requests to `/event/github` without a valid `X-Hub-Signature-256` get `401`
 - **Optional**
   - `PORT`: HTTP listen port (default `5000`)
   - `LOG_LEVEL`: log level (default `info`)
@@ -157,7 +163,7 @@ go build ./cmd/prmoji
 Run:
 
 ```bash
-SLACK_TOKEN='xoxb-...' ./prmoji run
+SLACK_TOKEN='xoxb-...' SLACK_SIGNING_SECRET='...' GITHUB_WEBHOOK_SECRET='...' ./prmoji run
 ```
 
 ## Other
@@ -225,6 +231,5 @@ With Helm, set `config.emojiPools.changesRequested` in [`charts/prmoji/values.ya
 
 ## Notes / limitations
 
-- **No signature verification**: Slack/GitHub request signature verification is not implemented. Deploy behind HTTPS and consider restricting ingress to Slack/GitHub IP ranges and/or a private network.
 - **PR URL matching**: only matches URLs of the form `https://github.com/<owner>/<repo>/pull/<number>`.
 - **Multiple PRs**: at most 9 PR URLs per Slack message; additional links in the same message are ignored.

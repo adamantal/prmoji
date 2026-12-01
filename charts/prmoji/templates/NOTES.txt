@@ -8,4 +8,4 @@ If HTTPRoute is enabled, check your configured values under .Values.httpRoute.
 
 This release expects an existing Secret named:
   {{ required "values.secret.existingSecret is required" .Values.secret.existingSecret }}
-The Secret must contain keys: SLACK_TOKEN.
+The Secret must contain keys: SLACK_TOKEN, SLACK_SIGNING_SECRET, GITHUB_WEBHOOK_SECRET.

@@ -11,6 +11,7 @@ import (
 	"github.com/adamantal/prmoji/internal/cleanup"
 	"github.com/adamantal/prmoji/internal/config"
 	"github.com/adamantal/prmoji/internal/github"
+	"github.com/adamantal/prmoji/internal/signature"
 	"github.com/adamantal/prmoji/internal/slack"
 	"github.com/adamantal/prmoji/internal/store"
 	"github.com/adamantal/prmoji/internal/util"
@@ -42,6 +43,12 @@ func (h *Handlers) handleSlackEvent(w http.ResponseWriter, r *http.Request) {
 		h.Log.Warn("read slack body failed", "err", err)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("OK"))
+		return
+	}
+
+	if err := signature.VerifySlack(h.Cfg.SlackSigningSecret, body, r.Header.Get("X-Slack-Request-Timestamp"), r.Header.Get("X-Slack-Signature"), time.Now()); err != nil {
+		h.Log.Warn("rejected slack request", "err", err, "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 
@@ -111,6 +118,12 @@ func (h *Handlers) handleGitHubEvent(w http.ResponseWriter, r *http.Request) {
 		h.Log.Warn("read github body failed", "err", err)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("OK"))
+		return
+	}
+
+	if err := signature.VerifyGitHub(h.Cfg.GitHubWebhookSecret, body, r.Header.Get("X-Hub-Signature-256")); err != nil {
+		h.Log.Warn("rejected github request", "err", err, "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 

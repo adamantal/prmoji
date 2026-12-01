@@ -82,5 +82,5 @@ config:
 
 secret:
   # Name of an existing Secret that must contain:
-  # - SLACK_TOKEN (required by the app)
+  # - SLACK_TOKEN, SLACK_SIGNING_SECRET and GITHUB_WEBHOOK_SECRET (required by the app)
   existingSecret: ""

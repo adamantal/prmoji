@@ -10,7 +10,7 @@ import (
 )
 
 func TestLoad_emojiPoolsFromEnv(t *testing.T) {
-	t.Setenv("SLACK_TOKEN", "xoxb-test")
+	setRequiredEnv(t)
 	t.Setenv("EMOJI_POOL_CHANGES_REQUESTED", strings.Join([]string{
 		"a", "b", "c", "d", "e", "f", "g", "h", "i",
 	}, ","))
@@ -40,7 +40,7 @@ func TestParseEmojiPoolEnv_invalidCount(t *testing.T) {
 }
 
 func TestLoad_emojiPoolsInvalidFails(t *testing.T) {
-	t.Setenv("SLACK_TOKEN", "xoxb-test")
+	setRequiredEnv(t)
 	t.Setenv("EMOJI_POOL_APPROVED", "one,two")
 
 	_, err := Load()
