@@ -72,6 +72,8 @@ Secrets:
 This chart requires an **existing Kubernetes Secret**. Set `secret.existingSecret` to its name and ensure it contains:
 
 - `SLACK_TOKEN` (**required**)
+- `SLACK_SIGNING_SECRET` (**required**)
+- `GITHUB_WEBHOOK_SECRET` (**required**)
 
 ### Persistence (SQLite)
 

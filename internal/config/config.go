@@ -11,6 +11,8 @@ import (
 
 type Config struct {
 	SlackToken             string
+	SlackSigningSecret     string
+	GitHubWebhookSecret    string
 	Port                   int
 	LogLevel               string
 	IgnoredCommenters      []string
@@ -33,11 +35,13 @@ func Load() (Config, error) {
 	v.SetDefault("SUPPRESS_AUTHOR_COMMENTS", true)
 
 	cfg := Config{
-		SlackToken:    v.GetString("SLACK_TOKEN"),
-		Port:          v.GetInt("PORT"),
-		LogLevel:      v.GetString("LOG_LEVEL"),
-		RetentionDays: v.GetInt("RETENTION_DAYS"),
-		DBPath:        v.GetString("DB_PATH"),
+		SlackToken:          v.GetString("SLACK_TOKEN"),
+		SlackSigningSecret:  v.GetString("SLACK_SIGNING_SECRET"),
+		GitHubWebhookSecret: v.GetString("GITHUB_WEBHOOK_SECRET"),
+		Port:                v.GetInt("PORT"),
+		LogLevel:            v.GetString("LOG_LEVEL"),
+		RetentionDays:       v.GetInt("RETENTION_DAYS"),
+		DBPath:              v.GetString("DB_PATH"),
 	}
 
 	cfg.IgnoredCommenters = strings.Split(v.GetString("IGNORED_COMMENTERS"), ",")
@@ -45,6 +49,12 @@ func Load() (Config, error) {
 
 	if strings.TrimSpace(cfg.SlackToken) == "" {
 		return Config{}, errors.New("SLACK_TOKEN is required")
+	}
+	if strings.TrimSpace(cfg.SlackSigningSecret) == "" {
+		return Config{}, errors.New("SLACK_SIGNING_SECRET is required")
+	}
+	if strings.TrimSpace(cfg.GitHubWebhookSecret) == "" {
+		return Config{}, errors.New("GITHUB_WEBHOOK_SECRET is required")
 	}
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		return Config{}, fmt.Errorf("invalid PORT: %d", cfg.Port)
