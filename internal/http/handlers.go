@@ -20,8 +20,14 @@ import (
 type Handlers struct {
 	Cfg   config.Config
 	Store *store.SQLiteStore
-	Slack *slack.Client
+	Slack Reactor
 	Log   *slog.Logger
+}
+
+// Reactor adds and removes Slack reactions; *slack.Client implements it.
+type Reactor interface {
+	AddReaction(ctx context.Context, channel, timestamp, emojiName string) error
+	RemoveReaction(ctx context.Context, channel, timestamp, emojiName string) error
 }
 
 func (h *Handlers) Register(mux *http.ServeMux) {
@@ -73,7 +79,7 @@ func (h *Handlers) handleSlackEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) processSlackEvent(body []byte) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	env, err := slack.ParseEnvelope(body)
@@ -106,10 +112,32 @@ func (h *Handlers) processSlackEvent(body []byte) {
 	for i, u := range urls {
 		if err := h.Store.InsertPRMessage(ctx, u, env.Event.Channel, env.Event.EventTS, i); err != nil {
 			h.Log.Error("insert pr message failed", "err", err, "pr_url", u, "slot_index", i)
+			continue
 		}
+		h.backfill(ctx, u, env.Event.Channel, env.Event.EventTS, i)
 	}
 
 	h.Log.Info("slack message ingested", "count", len(urls), "found", found, "channel", env.Event.Channel)
+}
+
+// backfill adds the reactions for PR events that came before the message.
+// It runs after the mapping insert: an event recorded later finds the mapping, so none is missed.
+func (h *Handlers) backfill(ctx context.Context, prURL, channel, ts string, slotIndex int) {
+	st, err := h.Store.GetPRState(ctx, prURL)
+	if err != nil {
+		h.Log.Error("get pr state failed", "err", err, "pr_url", prURL)
+		return
+	}
+	events := st.Events()
+	for _, c := range events {
+		emoji := h.Cfg.EmojiPools.EmojiFor(c, slotIndex)
+		if err := h.Slack.AddReaction(ctx, channel, ts, emoji); err != nil {
+			h.Log.Error("backfill reaction failed", "err", err, "pr_url", prURL, "channel", channel, "ts", ts, "slot_index", slotIndex, "emoji", emoji)
+		}
+	}
+	if len(events) > 0 {
+		h.Log.Info("backfilled reactions", "pr_url", prURL, "channel", channel, "count", len(events))
+	}
 }
 
 func (h *Handlers) handleGitHubEvent(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +189,11 @@ func (h *Handlers) processGitHubEvent(eventType string, body []byte) {
 				return
 			}
 		}
+	}
+
+	// Record before listing messages: a message stored later reads this state, so none is missed.
+	if err := h.Store.RecordPREvent(ctx, class); err != nil {
+		h.Log.Error("record pr event failed", "err", err, "pr_url", class.PRURL)
 	}
 
 	msgs, err := h.Store.ListMessagesByPRURL(ctx, class.PRURL)

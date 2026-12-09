@@ -77,6 +77,8 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 		sqlCreateTablePRMessages,
 		sqlCreateIndexPRMessagesPRURL,
 		sqlCreateIndexPRMessagesInsertedAt,
+		sqlCreateTablePRState,
+		sqlCreateIndexPRStateUpdatedAt,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
@@ -179,13 +181,17 @@ func (s *SQLiteStore) DeleteByPRURL(ctx context.Context, prURL string) error {
 	return nil
 }
 
-// DeleteOlderThanDate deletes rows whose inserted_at date is strictly older than cutoffDate (date-only compare).
+// DeleteOlderThanDate deletes message mappings inserted, and PR states last updated, strictly before cutoffDate (date-only compare).
 func (s *SQLiteStore) DeleteOlderThanDate(ctx context.Context, cutoffDate time.Time) (int64, error) {
 	cutoff := cutoffDate.UTC().Format("2006-01-02")
-	res, err := s.db.ExecContext(ctx, sqlDeleteMessagesOlderThanDate, cutoff)
-	if err != nil {
-		return 0, fmt.Errorf("delete older than: %w", err)
+	var total int64
+	for _, q := range []string{sqlDeleteMessagesOlderThanDate, sqlDeletePRStateOlderThanDate} {
+		res, err := s.db.ExecContext(ctx, q, cutoff)
+		if err != nil {
+			return total, fmt.Errorf("delete older than: %w", err)
+		}
+		n, _ := res.RowsAffected()
+		total += n
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	return total, nil
 }
