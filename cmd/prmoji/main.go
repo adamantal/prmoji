@@ -15,6 +15,7 @@ import (
 
 	"github.com/adamantal/prmoji/internal/cleanup"
 	"github.com/adamantal/prmoji/internal/config"
+	"github.com/adamantal/prmoji/internal/github"
 	"github.com/adamantal/prmoji/internal/githubadmin"
 	httpHandlers "github.com/adamantal/prmoji/internal/http"
 	"github.com/adamantal/prmoji/internal/log"
@@ -87,6 +88,11 @@ func runServer() error {
 
 	mux := http.NewServeMux()
 	h := &httpHandlers.Handlers{Cfg: cfg, Store: st, Slack: slackClient, Log: logger}
+	if cfg.GitHubToken != "" {
+		h.PRState = github.NewStateFetcher(cfg.GitHubToken)
+	} else {
+		logger.Info("GITHUB_TOKEN not set, new Slack messages get no reactions for earlier PR events")
+	}
 	h.Register(mux)
 
 	srv := &http.Server{

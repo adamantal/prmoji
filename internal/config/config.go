@@ -13,6 +13,7 @@ type Config struct {
 	SlackToken             string
 	SlackSigningSecret     string
 	GitHubWebhookSecret    string
+	GitHubToken            string
 	Port                   int
 	LogLevel               string
 	IgnoredCommenters      []string
@@ -38,6 +39,7 @@ func Load() (Config, error) {
 		SlackToken:          v.GetString("SLACK_TOKEN"),
 		SlackSigningSecret:  v.GetString("SLACK_SIGNING_SECRET"),
 		GitHubWebhookSecret: v.GetString("GITHUB_WEBHOOK_SECRET"),
+		GitHubToken:         v.GetString("GITHUB_TOKEN"),
 		Port:                v.GetInt("PORT"),
 		LogLevel:            v.GetString("LOG_LEVEL"),
 		RetentionDays:       v.GetInt("RETENTION_DAYS"),

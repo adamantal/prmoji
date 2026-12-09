@@ -151,6 +151,7 @@ Environment variables:
   - `RETENTION_DAYS`: delete mappings older than N days (default `90`)
   - `IGNORED_COMMENTERS`: comma-separated GitHub usernames to suppress *comment* reactions for (default empty)
   - `SUPPRESS_AUTHOR_COMMENTS`: suppress *comment* reactions when the commenter is the PR's own author, so a self-comment isn't mistaken for a review (default `true`)
+  - `GITHUB_TOKEN`: a token with read access to pull requests (fine-grained PAT: **Pull requests: Read-only** on the watched repos). When set, a new Slack message gets the reactions for the PR's current state at once: approved, changes requested, merged or closed. Without it, a message only gets reactions for events that come after it.
 
 ## Run locally
 

@@ -22,6 +22,10 @@ type Handlers struct {
 	Store *store.SQLiteStore
 	Slack *slack.Client
 	Log   *slog.Logger
+	// PRState, when set, backfills reactions for PR events that happened before the Slack message.
+	PRState interface {
+		Actions(ctx context.Context, prURL string) ([]github.Action, error)
+	}
 }
 
 func (h *Handlers) Register(mux *http.ServeMux) {
@@ -73,7 +77,7 @@ func (h *Handlers) handleSlackEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) processSlackEvent(body []byte) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	env, err := slack.ParseEnvelope(body)
@@ -107,9 +111,31 @@ func (h *Handlers) processSlackEvent(body []byte) {
 		if err := h.Store.InsertPRMessage(ctx, u, env.Event.Channel, env.Event.EventTS, i); err != nil {
 			h.Log.Error("insert pr message failed", "err", err, "pr_url", u, "slot_index", i)
 		}
+		h.backfill(ctx, u, env.Event.Channel, env.Event.EventTS, i)
 	}
 
 	h.Log.Info("slack message ingested", "count", len(urls), "found", found, "channel", env.Event.Channel)
+}
+
+// backfill adds the reactions for the PR's current state, so a message posted after a review or merge is not left bare.
+func (h *Handlers) backfill(ctx context.Context, prURL, channel, ts string, slotIndex int) {
+	if h.PRState == nil {
+		return
+	}
+	actions, err := h.PRState.Actions(ctx, prURL)
+	if err != nil {
+		h.Log.Warn("backfill: read pr state failed", "err", err, "pr_url", prURL)
+		return
+	}
+	for _, a := range actions {
+		emoji := h.Cfg.EmojiPools.EmojiForAction(a, slotIndex)
+		if err := h.Slack.AddReaction(ctx, channel, ts, emoji); err != nil {
+			h.Log.Error("backfill: add reaction failed", "err", err, "pr_url", prURL, "channel", channel, "ts", ts, "emoji", emoji)
+		}
+	}
+	if len(actions) > 0 {
+		h.Log.Info("backfilled reactions", "pr_url", prURL, "channel", channel, "actions", actions)
+	}
 }
 
 func (h *Handlers) handleGitHubEvent(w http.ResponseWriter, r *http.Request) {
