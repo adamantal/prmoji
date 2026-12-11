@@ -2,10 +2,12 @@ package http
 
 import (
 	"context"
+	"hash/fnv"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/adamantal/prmoji/internal/cleanup"
@@ -20,8 +22,27 @@ import (
 type Handlers struct {
 	Cfg   config.Config
 	Store *store.SQLiteStore
-	Slack *slack.Client
+	Slack Reactor
 	Log   *slog.Logger
+
+	// prLocks serializes event handling and message ingest per PR (striped by URL hash),
+	// so a backfill cannot re-add an emoji that a concurrent dismissal or reopen removes.
+	prLocks [64]sync.Mutex
+}
+
+// lockPR locks the PR's stripe and returns the unlock func.
+func (h *Handlers) lockPR(prURL string) func() {
+	f := fnv.New32a()
+	_, _ = f.Write([]byte(prURL))
+	m := &h.prLocks[f.Sum32()%uint32(len(h.prLocks))]
+	m.Lock()
+	return m.Unlock
+}
+
+// Reactor adds and removes Slack reactions; *slack.Client implements it.
+type Reactor interface {
+	AddReaction(ctx context.Context, channel, timestamp, emojiName string) error
+	RemoveReaction(ctx context.Context, channel, timestamp, emojiName string) error
 }
 
 func (h *Handlers) Register(mux *http.ServeMux) {
@@ -73,9 +94,6 @@ func (h *Handlers) handleSlackEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) processSlackEvent(body []byte) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
 	env, err := slack.ParseEnvelope(body)
 	if err != nil {
 		h.Log.Warn("parse slack payload failed", "err", err)
@@ -104,12 +122,38 @@ func (h *Handlers) processSlackEvent(body []byte) {
 
 	h.Log.Debug("ingesting slack message with PR URLs", "channel", env.Event.Channel, "count", len(urls), "found", found)
 	for i, u := range urls {
-		if err := h.Store.InsertPRMessage(ctx, u, env.Event.Channel, env.Event.EventTS, i); err != nil {
-			h.Log.Error("insert pr message failed", "err", err, "pr_url", u, "slot_index", i)
-		}
+		h.ingestPR(u, env.Event.Channel, env.Event.EventTS, i)
 	}
 
 	h.Log.Info("slack message ingested", "count", len(urls), "found", found, "channel", env.Event.Channel)
+}
+
+// ingestPR stores the message mapping and adds the reactions for the PR's earlier events.
+func (h *Handlers) ingestPR(prURL, channel, ts string, slotIndex int) {
+	defer h.lockPR(prURL)()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := h.Store.InsertPRMessage(ctx, prURL, channel, ts, slotIndex); err != nil {
+		h.Log.Error("insert pr message failed", "err", err, "pr_url", prURL, "slot_index", slotIndex)
+		return
+	}
+
+	st, err := h.Store.GetPRState(ctx, prURL)
+	if err != nil {
+		h.Log.Error("get pr state failed", "err", err, "pr_url", prURL)
+		return
+	}
+	events := st.Events()
+	for _, c := range events {
+		emoji := h.Cfg.EmojiPools.EmojiFor(c, slotIndex)
+		if err := h.Slack.AddReaction(ctx, channel, ts, emoji); err != nil {
+			h.Log.Error("backfill reaction failed", "err", err, "pr_url", prURL, "channel", channel, "ts", ts, "slot_index", slotIndex, "emoji", emoji)
+		}
+	}
+	if len(events) > 0 {
+		h.Log.Info("backfilled reactions", "pr_url", prURL, "channel", channel, "count", len(events))
+	}
 }
 
 func (h *Handlers) handleGitHubEvent(w http.ResponseWriter, r *http.Request) {
@@ -135,9 +179,6 @@ func (h *Handlers) handleGitHubEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) processGitHubEvent(eventType string, body []byte) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
 	class, ok := github.Classify(eventType, body)
 	if !ok {
 		return
@@ -161,6 +202,14 @@ func (h *Handlers) processGitHubEvent(eventType string, body []byte) {
 				return
 			}
 		}
+	}
+
+	defer h.lockPR(class.PRURL)()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	if err := h.Store.RecordPREvent(ctx, class); err != nil {
+		h.Log.Error("record pr event failed", "err", err, "pr_url", class.PRURL)
 	}
 
 	msgs, err := h.Store.ListMessagesByPRURL(ctx, class.PRURL)

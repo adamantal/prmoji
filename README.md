@@ -193,6 +193,12 @@ Note: prmoji does not track how many reviewers approved. If two people approve a
 
 When a closed PR is reopened, prmoji removes the closed emoji for that PR's slot. To allow this, closing a PR without merging keeps its stored mappings, so later events on that PR still add reactions. Merging still deletes the mappings. Retention cleanup (`RETENTION_DAYS`) removes the rest.
 
+#### Messages posted after PR activity
+
+prmoji records the state of every PR its webhook reports on, also PRs that no Slack message links yet. When a message links a PR, prmoji adds the reactions for that state at once. For example, a message posted after a PR was approved and merged gets the approved and merged emoji.
+
+The state follows the rules above: ignored and self-comments are not recorded, a dismissal clears both review emoji, and a reopen clears the closed emoji. Events from before this feature was deployed are not known. Retention cleanup (`RETENTION_DAYS`) removes states not updated in that time.
+
 #### Multiple PRs in one message
 
 - Up to **9** PR URLs per message are tracked (link order in the text = PR #1 … #9).
