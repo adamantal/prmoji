@@ -78,7 +78,6 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 		sqlCreateIndexPRMessagesPRURL,
 		sqlCreateIndexPRMessagesInsertedAt,
 		sqlCreateTablePRState,
-		sqlCreateIndexPRStateUpdatedAt,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {

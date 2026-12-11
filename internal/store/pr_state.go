@@ -23,10 +23,6 @@ const (
 		closed INTEGER NOT NULL DEFAULT 0
 	);`
 
-	sqlCreateIndexPRStateUpdatedAt = `CREATE INDEX IF NOT EXISTS idx_pr_state_updated_at ON pr_state(updated_at);`
-
-	sqlInsertPRState = `INSERT INTO pr_state(pr_url) VALUES(?) ON CONFLICT(pr_url) DO NOTHING;`
-
 	sqlSelectPRState = `SELECT commented, copilot_commented, approved, changes_requested, merged, closed FROM pr_state WHERE pr_url = ?;`
 
 	sqlDeletePRStateOlderThanDate = `DELETE FROM pr_state WHERE date(updated_at) < date(?);`
@@ -66,25 +62,25 @@ func (s PRState) Events() []github.Classification {
 	return out
 }
 
-// RecordPREvent applies one classified event to the PR's state. The update sets only
+// RecordPREvent applies one classified event to the PR's state in one upsert. It sets only
 // the columns the event changes, so concurrent events cannot overwrite each other.
 func (s *SQLiteStore) RecordPREvent(ctx context.Context, c github.Classification) error {
-	var set string
+	// flag is the column a new row starts with set; set is the update for an existing row.
+	var flag, set string
 	switch c.Action {
 	case github.ActionCommented:
+		flag = "commented"
 		if github.IsCopilot(c.Commenter) {
-			set = "copilot_commented = 1"
-		} else {
-			set = "commented = 1"
+			flag = "copilot_commented"
 		}
 	case github.ActionApproved:
-		set = "approved = 1"
+		flag = "approved"
 	case github.ActionChangesRequested:
-		set = "changes_requested = 1"
+		flag = "changes_requested"
 	case github.ActionMerged:
-		set = "merged = 1"
+		flag = "merged"
 	case github.ActionClosed:
-		set = "closed = 1"
+		flag = "closed"
 	case github.ActionReviewDismissed:
 		set = "approved = 0, changes_requested = 0"
 	case github.ActionReopened:
@@ -93,10 +89,13 @@ func (s *SQLiteStore) RecordPREvent(ctx context.Context, c github.Classification
 		return fmt.Errorf("record pr event: unknown action %q", c.Action)
 	}
 
-	if _, err := s.db.ExecContext(ctx, sqlInsertPRState, c.PRURL); err != nil {
-		return fmt.Errorf("record pr event: %w", err)
+	q := `INSERT INTO pr_state(pr_url) VALUES(?)`
+	if flag != "" {
+		q = `INSERT INTO pr_state(pr_url, ` + flag + `) VALUES(?, 1)`
+		set = flag + ` = 1`
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE pr_state SET `+set+`, updated_at = CURRENT_TIMESTAMP WHERE pr_url = ?;`, c.PRURL); err != nil {
+	q += ` ON CONFLICT(pr_url) DO UPDATE SET ` + set + `, updated_at = CURRENT_TIMESTAMP;`
+	if _, err := s.db.ExecContext(ctx, q, c.PRURL); err != nil {
 		return fmt.Errorf("record pr event: %w", err)
 	}
 	return nil
